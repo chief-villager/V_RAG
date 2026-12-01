@@ -1,0 +1,22 @@
+@RAG_HostAddress = http://localhost:5165
+
+### Load every .txt, .md and .pdf file in a folder on the server
+POST {{RAG_HostAddress}}/api/documents/load
+Content-Type: application/json
+
+{
+  "directoryPath": "/path/to/your/documents"
+}
+
+### Ask a question about the loaded documents
+POST {{RAG_HostAddress}}/api/ask
+Content-Type: application/json
+
+{
+  "question": "What is this document about?"
+}
+
+### Delete a document (use a documentId from the DocumentsRecords table)
+DELETE {{RAG_HostAddress}}/api/documents/00000000-0000-0000-0000-000000000000
+
+###
