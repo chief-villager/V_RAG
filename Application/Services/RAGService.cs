@@ -1,3 +1,4 @@
+using System.Diagnostics;
 using System.Net;
 using Grpc.Core;
 using Microsoft.EntityFrameworkCore;
@@ -101,6 +102,8 @@ namespace RAG.Application.Services
         /// <summary>On success, Value holds the model's answer.</summary>
         public async Task<Result<string>> AskAsync(string question, CancellationToken cancellationToken)
         {
+            var totalTimer = Stopwatch.StartNew();
+
             if (string.IsNullOrWhiteSpace(question))
             {
                 return Result.Failure<string>("A question is required.", HttpStatusCode.BadRequest);
@@ -108,8 +111,16 @@ namespace RAG.Application.Services
 
             try
             {
+                var embeddingTimer = Stopwatch.StartNew();
+
                 var queryEmbedding = await embeddingService.EmbedQueryAsync(question);
+
+                embeddingTimer.Stop();
+
+                var retrievalTimer = Stopwatch.StartNew();
                 var hits = await vectorStore.SearchAsync(queryEmbedding, config.TopK, cancellationToken);
+
+                retrievalTimer.Stop();
                 if (hits.Count == 0)
                 {
                     return Result.Failure<string>("No documents have been loaded yet.", HttpStatusCode.NotFound);
@@ -126,7 +137,19 @@ namespace RAG.Application.Services
                     new(ChatRole.User, question),
                 ];
 
+                var llmTimer = Stopwatch.StartNew();
+
                 var response = await chatClient.GetResponseAsync(messages, cancellationToken: cancellationToken);
+
+                llmTimer.Stop();
+                totalTimer.Stop();
+                Console.WriteLine("$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$");
+                Console.WriteLine($"Embedding: {embeddingTimer.ElapsedMilliseconds}ms");
+                Console.WriteLine($"Retrieval: {retrievalTimer.ElapsedMilliseconds}ms");
+                Console.WriteLine($"LLM generation: {llmTimer.ElapsedMilliseconds}ms");
+                Console.WriteLine($"Total: {totalTimer.ElapsedMilliseconds}ms");
+                Console.WriteLine("$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$");
+
                 return Result.Success(response.Text, "Answer generated");
             }
             catch (Exception ex) when (IsServiceUnavailable(ex))

@@ -20,9 +20,11 @@ builder.Services.AddOpenApi();
 // ToHttpResult uses for failed Results.
 builder.Services.AddProblemDetails();
 var dbconnection = builder.Configuration.GetConnectionString("Default");
+
 builder.Services.AddOptions<RagConfig>().Bind(builder.Configuration.GetSection("RagConfig"))
     .ValidateDataAnnotations()
     .ValidateOnStart();
+
 builder.Services.AddDbContext<AppDbContext>( options =>
 {
     options.UseSqlServer(dbconnection);
@@ -49,6 +51,12 @@ builder.Services.AddSingleton<IVectorStore, QdrantVectorStore>();
 
 // Scoped because it uses AppDbContext (one per request).
 builder.Services.AddScoped<RAGService>();
+
+// Preloads the Ollama models in the background once the app has started.
+// (Never call builder.Services.BuildServiceProvider() to get a service here: that
+// builds a second container with its own copies of every singleton — warning ASP0000.)
+builder.Services.AddHttpClient();
+builder.Services.AddHostedService<OllamaWarmUp>();
 
 var app = builder.Build();
 
