@@ -12,3 +12,6 @@ obj/
 # Local settings with real values (connection strings, passwords).
 # Copy appsettings.example.json (committed, never loaded) to appsettings.json and fill it in.
 appsettings.json
+
+# Local documents to load (personal files; not part of the code)
+Document/
