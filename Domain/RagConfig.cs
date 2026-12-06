@@ -12,6 +12,9 @@ namespace RAG.Domain
         public int ChunkSize { get; set; }
         public int ChunkOverlap { get; set; }
         public int TopK { get; set; }
+        // Chunks scoring below this cosine similarity aren't used as context. Raise it if
+        // answers draw on irrelevant text; lower it if relevant questions return "not found".
+        public float MinScore { get; set; } = 0.60f;
 
         public string QdrantHost { get; set; } = "localhost";
         // 6334 is Qdrant's gRPC port, which QdrantClient uses (6333 is the REST port).

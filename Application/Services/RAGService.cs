@@ -1,9 +1,9 @@
-using System.Diagnostics;
 using System.Net;
 using Grpc.Core;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.AI;
 using Microsoft.Extensions.Options;
+using RAG.Application.Dto;
 using RAG.Application.Interfaces;
 using RAG.Domain;
 using RAG.Domain.Utility;
@@ -99,63 +99,73 @@ namespace RAG.Application.Services
                 $"Loaded {loaded} document(s), skipped {skipped} already loaded, {empty} empty.");
         }
 
-        /// <summary>On success, Value holds the model's answer.</summary>
-        public async Task<Result<string>> AskAsync(string question, CancellationToken cancellationToken)
-        {
-            var totalTimer = Stopwatch.StartNew();
+        private const int SnippetLength = 200;
 
+        /// <summary>On success, Value holds the answer and the numbered sources it cites.</summary>
+        public async Task<Result<AskResponseDto>> AskAsync(string question, CancellationToken cancellationToken)
+        {
             if (string.IsNullOrWhiteSpace(question))
             {
-                return Result.Failure<string>("A question is required.", HttpStatusCode.BadRequest);
+                return Result.Failure<AskResponseDto>("A question is required.", HttpStatusCode.BadRequest);
             }
 
             try
             {
-                var embeddingTimer = Stopwatch.StartNew();
-
                 var queryEmbedding = await embeddingService.EmbedQueryAsync(question);
-
-                embeddingTimer.Stop();
-
-                var retrievalTimer = Stopwatch.StartNew();
                 var hits = await vectorStore.SearchAsync(queryEmbedding, config.TopK, cancellationToken);
 
-                retrievalTimer.Stop();
+                // With a score threshold, no hits means nothing relevant, not necessarily
+                // an empty store. Answering anyway would invite a made-up answer.
                 if (hits.Count == 0)
                 {
-                    return Result.Failure<string>("No documents have been loaded yet.", HttpStatusCode.NotFound);
+                    return Result.Failure<AskResponseDto>(
+                        "No loaded document is relevant enough to answer this question.",
+                        HttpStatusCode.NotFound);
                 }
 
-                var context = string.Join("\n\n---\n\n", hits.Select(h => $"[{h.DocumentName}]\n{h.Text}"));
+                // Number each chunk so the model can cite it and the caller can match
+                // "[2]" in the answer to Sources[1].
+                var sources = hits
+                    .Select((h, i) => new SourceDto(
+                        Number: i + 1,
+                        DocumentId: h.DocumentId,
+                        DocumentName: h.DocumentName,
+                        ChunkNumber: h.ChunkNumber,
+                        Score: h.Score,
+                        Snippet: ToSnippet(h.Text)))
+                    .ToList();
+
+                var context = string.Join("\n\n", hits.Select((h, i) =>
+                    $"[{i + 1}] (from {h.DocumentName})\n{h.Text}"));
 
                 List<ChatMessage> messages =
                 [
                     new(ChatRole.System,
-                        "Answer the question using only the context below. " +
-                        "If the context doesn't contain the answer, say you don't know.\n\n" +
-                        $"Context:\n{context}"),
+                        "Answer the question using only the numbered sources below. " +
+                        "After each statement, cite the source(s) it comes from in square brackets, e.g. [1] or [1][3]. " +
+                        "If the sources don't contain the answer, say you don't know.\n\n" +
+                        $"Sources:\n{context}"),
                     new(ChatRole.User, question),
                 ];
 
-                var llmTimer = Stopwatch.StartNew();
-
                 var response = await chatClient.GetResponseAsync(messages, cancellationToken: cancellationToken);
 
-                llmTimer.Stop();
-                totalTimer.Stop();
-                Console.WriteLine("$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$");
-                Console.WriteLine($"Embedding: {embeddingTimer.ElapsedMilliseconds}ms");
-                Console.WriteLine($"Retrieval: {retrievalTimer.ElapsedMilliseconds}ms");
-                Console.WriteLine($"LLM generation: {llmTimer.ElapsedMilliseconds}ms");
-                Console.WriteLine($"Total: {totalTimer.ElapsedMilliseconds}ms");
-                Console.WriteLine("$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$");
-
-                return Result.Success(response.Text, "Answer generated");
+                return Result.Success(new AskResponseDto(response.Text, sources), "Answer generated successfully.");
             }
             catch (Exception ex) when (IsServiceUnavailable(ex))
             {
-                return Result.Failure<string>($"A backing service is unavailable ({ex.Message}).", HttpStatusCode.ServiceUnavailable);
+                return Result.Failure<AskResponseDto>($"A backing service is unavailable ({ex.Message}).", HttpStatusCode.ServiceUnavailable);
             }
+        }
+
+        // First SnippetLength characters, cut back to a word boundary, with line breaks flattened.
+        private static string ToSnippet(string text)
+        {
+            var flat = string.Join(' ', text.Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries));
+            if (flat.Length <= SnippetLength) return flat;
+
+            var cut = flat.LastIndexOf(' ', SnippetLength);
+            return flat[..(cut > 0 ? cut : SnippetLength)] + "…";
         }
 
         public async Task<Result> DeleteAsync(Guid documentId, CancellationToken cancellationToken)

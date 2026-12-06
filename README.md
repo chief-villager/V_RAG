@@ -24,9 +24,13 @@ Everything runs locally: no external AI service or API key is needed.
 **Asking a question** (`POST /api/ask`)
 
 1. The question is embedded with the same model.
-2. Qdrant returns the `TopK` most similar chunks.
-3. The chunks are passed to the chat model (`LlmModel`), which is told to answer only
-   from that context and to say when it doesn't know.
+2. Qdrant returns up to `TopK` of the most similar chunks, ignoring any that score
+   below `MinScore`. If none pass, the API answers `404` without calling the model, so
+   it doesn't make up an answer from irrelevant text.
+3. The chunks are numbered and passed to the chat model (`LlmModel`), which is told to
+   answer only from them, cite them as `[1]`, `[2]`, and say when it doesn't know.
+4. The response contains the answer and the numbered sources, so every citation can be
+   checked.
 
 At startup, a background service preloads both Ollama models so the first request
 doesn't wait for them to load.
@@ -104,6 +108,7 @@ Settings live in `appsettings.json`. A working local setup looks like this:
     "ChunkSize": 800,
     "ChunkOverlap": 100,
     "TopK": 4,
+    "MinScore": 0.6,
     "QdrantHost": "localhost",
     "QdrantPort": 6334,
     "QdrantCollection": "documents"
@@ -120,7 +125,8 @@ Settings live in `appsettings.json`. A working local setup looks like this:
 | `LlmModel` | Ollama model that writes the answers. |
 | `ChunkSize` | Maximum characters per chunk. Must be greater than 0. |
 | `ChunkOverlap` | Characters from the end of each chunk repeated at the start of the next, so context isn't lost at the boundary. |
-| `TopK` | How many chunks are given to the model for each question. |
+| `TopK` | The most chunks given to the model for each question. |
+| `MinScore` | Minimum cosine similarity (0 to 1) for a chunk to be used. Defaults to `0.6`. Raise it if answers draw on irrelevant text; lower it if reasonable questions get `404`. |
 | `QdrantHost` / `QdrantPort` | Qdrant address. 6334 is the gRPC port the client uses (6333 is REST). |
 | `QdrantCollection` | Qdrant collection name. It's created automatically on the first load, sized to the embedding model. |
 
@@ -132,7 +138,7 @@ vectors from different models (and different sizes) can't be mixed.
 | Method | Route | Body | Does |
 |---|---|---|---|
 | `POST` | `/api/documents/load` | `{ "directoryPath": "/path/to/folder" }` | Loads every new `.txt`, `.md` and `.pdf` file in a folder on the server. |
-| `POST` | `/api/ask` | `{ "question": "..." }` | Answers a question from the loaded documents. |
+| `POST` | `/api/ask` | `{ "question": "..." }` | Answers a question from the loaded documents, with the sources it used. |
 | `DELETE` | `/api/documents/{documentId}` | none | Deletes a document's record and all of its chunks. |
 
 `RAG.http` has ready-made requests for all three, runnable from VS Code (REST Client
@@ -151,6 +157,28 @@ Every endpoint answers in one of two shapes.
 }
 ```
 
+`/api/ask` returns the answer with numbered sources. A `[n]` in the answer refers to the
+source with `"number": n`:
+
+```json
+{
+  "message": "Answer generated successfully.",
+  "data": {
+    "answer": "The warranty lasts two years [1] and covers parts and labour [2].",
+    "sources": [
+      {
+        "number": 1,
+        "documentId": "3f2b8c1e-4d5a-4f6b-9c7d-8e9f0a1b2c3d",
+        "documentName": "warranty.pdf",
+        "chunkNumber": 3,
+        "score": 0.82,
+        "snippet": "All products are covered by a two-year warranty from the date of…"
+      }
+    ]
+  }
+}
+```
+
 **Failure**: a standard [ProblemDetails](https://www.rfc-editor.org/rfc/rfc9457) body:
 
 ```json
@@ -165,7 +193,7 @@ Every endpoint answers in one of two shapes.
 | Status | When |
 |---|---|
 | `400 Bad Request` | A required field is missing or blank. |
-| `404 Not Found` | The folder or document doesn't exist, or nothing has been loaded yet when asking. |
+| `404 Not Found` | The folder or document doesn't exist, or (when asking) no loaded document scores above `MinScore`. |
 | `503 Service Unavailable` | Ollama or Qdrant can't be reached. |
 
 Services return a `Result` / `Result<T>` (`Domain/Utility/Result.cs`) carrying the outcome

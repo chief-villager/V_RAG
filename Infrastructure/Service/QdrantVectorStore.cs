@@ -17,6 +17,7 @@ namespace RAG.Infrastructure.Service
         private const string TotalDocumentChunk = "Total_DocumentChunk";
 
         private readonly string collection = options.Value.QdrantCollection;
+        private readonly float minScore = options.Value.MinScore;
 
         // Registered as a singleton, so this is checked once per app run, not per call.
         private readonly SemaphoreSlim collectionLock = new(1, 1);
@@ -70,12 +71,18 @@ namespace RAG.Infrastructure.Service
                 query: queryEmbedding,
                 limit: (ulong)topK,
                 payloadSelector: true,
+                scoreThreshold: minScore,
                 cancellationToken: cancellationToken);
 
             return [.. hits.Select(h => new ChunkSearchResult(
                 h.Payload[TextKey].StringValue,
                 h.Payload[DocumentNameKey].StringValue,
-                h.Score))];
+                h.Score,
+                // Read defensively: chunks stored by older versions may lack these fields.
+                h.Payload.TryGetValue(DocumentIdKey, out var id) && Guid.TryParse(id.StringValue, out var docId)
+                    ? docId : null,
+                h.Payload.TryGetValue(TotalDocumentChunk, out var n) && int.TryParse(n.StringValue, out var chunkNo)
+                    ? chunkNo : null))];
         }
 
         public async Task<bool> DocumentExistsAsync(string documentHash, CancellationToken cancellationToken)

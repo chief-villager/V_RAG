@@ -1,3 +1,4 @@
+using RAG.Application.Dto;
 using RAG.Application.Services;
 using RAG.Domain;
 using RAG.Host.Contracts;
@@ -23,8 +24,8 @@ namespace RAG.Host.Endpoints
             group.MapPost("/ask", async (AskRequest request, RAGService rag, CancellationToken ct) =>
                     (await rag.AskAsync(request.Question, ct)).ToHttpResult())
                 .WithName("Ask")
-                .WithSummary("Answer a question using the loaded documents")
-                .Produces<SuccessResponse<string>>()
+                .WithSummary("Answer a question from the loaded documents, with the sources it used")
+                .Produces<SuccessResponse<AskResponseDto>>()
                 .ProducesProblem(StatusCodes.Status400BadRequest)
                 .ProducesProblem(StatusCodes.Status404NotFound)
                 .ProducesProblem(StatusCodes.Status503ServiceUnavailable);
