@@ -30,8 +30,11 @@ Everything runs locally: no external AI service or API key is needed.
 2. Qdrant returns up to `TopK` of the most similar chunks, ignoring any that score
    below `MinScore`. If none pass, the API answers `404` without calling the model, so
    it doesn't make up an answer from irrelevant text.
-3. The chunks are numbered and passed to the chat model (`LlmModel`), which is told to
-   answer only from them, cite them as `[1]`, `[2]`, and say when it doesn't know.
+3. The chunks are numbered and passed to the chat model (`LlmModel`) at temperature 0,
+   with a short worked example of the expected format. It is told to answer in full
+   sentences using only those chunks, cite them as `[1]`, `[2]`, and not add outside
+   facts. If the chunks don't contain the answer, the API returns `404` instead of a guess.
+   A reply that is only citation numbers is retried once, then treated as no answer.
 4. The response contains the answer and the numbered sources, so every citation can be
    checked.
 
@@ -197,7 +200,7 @@ source with `"number": n`. `pageNumber` is set for PDFs and `null` for `.txt`/`.
 | Status | When |
 |---|---|
 | `400 Bad Request` | A required field is missing or blank. |
-| `404 Not Found` | The folder or document doesn't exist, or (when asking) no loaded document scores above `MinScore`. |
+| `404 Not Found` | The folder or document doesn't exist. When asking: no loaded document scores above `MinScore`, or the most relevant chunks don't contain the answer. |
 | `503 Service Unavailable` | Ollama or Qdrant can't be reached. |
 
 Services return a `Result` / `Result<T>` (`Domain/Utility/Result.cs`) carrying the outcome

@@ -145,19 +145,36 @@ namespace RAG.Application.Services
                 var context = string.Join("\n\n", hits.Select((h, i) =>
                     $"[{i + 1}] (from {h.DocumentName}{(h.PageNumber is int p ? $", page {p}" : "")})\n{h.Text}"));
 
-                List<ChatMessage> messages =
-                [
-                    new(ChatRole.System,
-                        "Answer the question using only the numbered sources below. " +
-                        "After each statement, cite the source(s) it comes from in square brackets, e.g. [1] or [1][3]. " +
-                        "If the sources don't contain the answer, say you don't know.\n\n" +
-                        $"Sources:\n{context}"),
-                    new(ChatRole.User, question),
-                ];
+                var messages = AnswerPrompt.Build(question, context);
 
-                var response = await chatClient.GetResponseAsync(messages, cancellationToken: cancellationToken);
+                // Temperature 0: the most likely answer every time, not creative variation.
+                // It also makes evaluation runs repeatable.
+                var chatOptions = new ChatOptions { Temperature = 0 };
 
-                return Result.Success(new AskResponseDto(response.Text, sources), "Answer generated successfully.");
+                var answer = (await chatClient.GetResponseAsync(messages, chatOptions, cancellationToken)).Text.Trim();
+
+                // Safety net: small models sometimes reply with only "[1]". Retry once with a
+                // reminder; if that fails too, treat it as no answer rather than return it.
+                if (!AnswerPrompt.HasSubstance(answer))
+                {
+                    messages.Add(new(ChatRole.Assistant, answer));
+                    messages.Add(new(ChatRole.User, AnswerPrompt.RetryReminder));
+                    answer = (await chatClient.GetResponseAsync(messages, chatOptions, cancellationToken)).Text.Trim();
+
+                    if (!AnswerPrompt.HasSubstance(answer))
+                    {
+                        answer = AnswerPrompt.NoAnswer;
+                    }
+                }
+
+                if (AnswerPrompt.IsNoAnswer(answer))
+                {
+                    return Result.Failure<AskResponseDto>(
+                        "The loaded documents don't contain the answer to this question.",
+                        HttpStatusCode.NotFound);
+                }
+
+                return Result.Success(new AskResponseDto(answer, sources), "Answer generated successfully.");
             }
             catch (Exception ex) when (IsServiceUnavailable(ex))
             {
