@@ -15,6 +15,7 @@ namespace RAG.Infrastructure.Service
         private const string DocumentNameKey = "document_name";
         private const string DocumentHashKey = "document_hash";
         private const string TotalDocumentChunk = "Total_DocumentChunk";
+        private const string PageNumberKey = "page_number";
 
         private readonly string collection = options.Value.QdrantCollection;
         private readonly float minScore = options.Value.MinScore;
@@ -27,7 +28,7 @@ namespace RAG.Infrastructure.Service
             Guid documentId,
             string documentName,
             string documentHash,
-            IReadOnlyList<string> chunks,
+            IReadOnlyList<DocumentChunk> chunks,
             IReadOnlyList<float[]> embeddings,
             CancellationToken cancellationToken)
         {
@@ -39,19 +40,28 @@ namespace RAG.Infrastructure.Service
             // The vector size comes from the embedding model, so create the collection on first use.
             await EnsureCollectionAsync((ulong)embeddings[0].Length, cancellationToken);
 
-            var points = chunks.Select((text, i) => new PointStruct
+            var points = chunks.Select((chunk, i) =>
             {
-                Id = Guid.NewGuid(),
-                Vectors = embeddings[i],
-                Payload =
+                var point = new PointStruct
                 {
-                    [TextKey] = text,
-                    [DocumentIdKey] = documentId.ToString(),
-                    [DocumentNameKey] = documentName,
-                    // Stored on every chunk so a document can be found or deleted by its hash.
-                    [DocumentHashKey] = documentHash,
-                    [TotalDocumentChunk] = (i + 1).ToString()
-                },
+                    Id = Guid.NewGuid(),
+                    Vectors = embeddings[i],
+                    Payload =
+                    {
+                        [TextKey] = chunk.Text,
+                        [DocumentIdKey] = documentId.ToString(),
+                        [DocumentNameKey] = documentName,
+                        // Stored on every chunk so a document can be found or deleted by its hash.
+                        [DocumentHashKey] = documentHash,
+                        [TotalDocumentChunk] = (i + 1).ToString()
+                    },
+                };
+                // Only PDFs have pages; leave the field out for .txt/.md chunks.
+                if (chunk.PageNumber is int page)
+                {
+                    point.Payload[PageNumberKey] = page;
+                }
+                return point;
             }).ToList();
 
             await qdrant.UpsertAsync(collection, points, cancellationToken: cancellationToken);
@@ -82,7 +92,9 @@ namespace RAG.Infrastructure.Service
                 h.Payload.TryGetValue(DocumentIdKey, out var id) && Guid.TryParse(id.StringValue, out var docId)
                     ? docId : null,
                 h.Payload.TryGetValue(TotalDocumentChunk, out var n) && int.TryParse(n.StringValue, out var chunkNo)
-                    ? chunkNo : null))];
+                    ? chunkNo : null,
+                h.Payload.TryGetValue(PageNumberKey, out var pg) && pg.HasIntegerValue
+                    ? (int)pg.IntegerValue : null))];
         }
 
         public async Task<bool> DocumentExistsAsync(string documentHash, CancellationToken cancellationToken)

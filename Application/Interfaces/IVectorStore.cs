@@ -5,12 +5,12 @@ namespace RAG.Application.Interfaces
 {
     public interface IVectorStore
     {
-        /// <summary>Stores each chunk with its embedding. chunks and embeddings must be the same length.</summary>
+        /// <summary>Stores each chunk (with its page number, if any) and its embedding. chunks and embeddings must be the same length.</summary>
         Task UpsertAsync(
             Guid documentId,
             string documentName,
             string documentHash,
-            IReadOnlyList<string> chunks,
+            IReadOnlyList<DocumentChunk> chunks,
             IReadOnlyList<float[]> embeddings,
             CancellationToken cancellationToken);
 

@@ -60,15 +60,21 @@ namespace RAG.Application.Services
                         continue;
                     }
 
-                    var text = documentLoader.Load(filePath);
-                    if (string.IsNullOrWhiteSpace(text))
+                    // Split page by page so every chunk knows which page it came from.
+                    // (Chunks never span two pages; .txt/.md files are a single "page".)
+                    var chunks = documentLoader.Load(filePath)
+                        .SelectMany(page => splitterService.Split(page.Text)
+                            .Select(text => new DocumentChunk(text, page.PageNumber)))
+                        .ToList();
+
+                    // No text at all, e.g. an empty file or a scanned PDF with no text layer.
+                    if (chunks.Count == 0)
                     {
                         empty++;
                         continue;
                     }
 
-                    var chunks = splitterService.Split(text);
-                    var embeddings = await embeddingService.EmbedDocumentsAsync(chunks);
+                    var embeddings = await embeddingService.EmbedDocumentsAsync([.. chunks.Select(c => c.Text)]);
 
                     var record = new DocumentRecord(Guid.NewGuid(), Path.GetFileName(filePath), fileHash);
 
@@ -131,12 +137,13 @@ namespace RAG.Application.Services
                         DocumentId: h.DocumentId,
                         DocumentName: h.DocumentName,
                         ChunkNumber: h.ChunkNumber,
+                        PageNumber: h.PageNumber,
                         Score: h.Score,
                         Snippet: ToSnippet(h.Text)))
                     .ToList();
 
                 var context = string.Join("\n\n", hits.Select((h, i) =>
-                    $"[{i + 1}] (from {h.DocumentName})\n{h.Text}"));
+                    $"[{i + 1}] (from {h.DocumentName}{(h.PageNumber is int p ? $", page {p}" : "")})\n{h.Text}"));
 
                 List<ChatMessage> messages =
                 [

@@ -14,11 +14,14 @@ Everything runs locally: no external AI service or API key is needed.
 1. Every `.txt`, `.md` and `.pdf` file in the given folder is hashed (SHA-256).
 2. Files whose hash is already in the database or in Qdrant are skipped, so loading the
    same folder twice does nothing new.
-3. Each new file is split into overlapping chunks (`ChunkSize` / `ChunkOverlap`), trying
-   paragraph breaks first, then lines, then words.
-4. The chunks are embedded with Ollama (`EmbedModel`) and stored in Qdrant, along with
-   the document's id, name and hash.
-5. A `DocumentRecord` is saved to SQL Server. Vectors are written first, so if that step
+3. Each new file is read. PDFs are read page by page in reading order, keeping line and
+   paragraph breaks (PdfPig's `ContentOrderTextExtractor`).
+4. Each page (or the whole `.txt`/`.md` file) is split into overlapping chunks
+   (`ChunkSize` / `ChunkOverlap`), trying paragraph breaks first, then lines, then words.
+   Chunks never span two pages, so each one knows its page number.
+5. The chunks are embedded with Ollama (`EmbedModel`) and stored in Qdrant, along with
+   the document's id, name and hash, and the chunk's page number.
+6. A `DocumentRecord` is saved to SQL Server. Vectors are written first, so if that step
    fails the file isn't marked as loaded and is retried next time.
 
 **Asking a question** (`POST /api/ask`)
@@ -158,7 +161,7 @@ Every endpoint answers in one of two shapes.
 ```
 
 `/api/ask` returns the answer with numbered sources. A `[n]` in the answer refers to the
-source with `"number": n`:
+source with `"number": n`. `pageNumber` is set for PDFs and `null` for `.txt`/`.md` files:
 
 ```json
 {
@@ -171,6 +174,7 @@ source with `"number": n`:
         "documentId": "3f2b8c1e-4d5a-4f6b-9c7d-8e9f0a1b2c3d",
         "documentName": "warranty.pdf",
         "chunkNumber": 3,
+        "pageNumber": 2,
         "score": 0.82,
         "snippet": "All products are covered by a two-year warranty from the date of…"
       }
@@ -227,4 +231,9 @@ Program.cs           Service registration and request pipeline
   message, which is useful during development but worth replacing outside it.
 - **The models stay loaded.** The warm-up asks Ollama to keep both models in memory
   indefinitely (`keep_alive: -1`).
+- **Scanned PDFs aren't supported.** A PDF that is only images has no text to extract (there's
+  no OCR), so it's counted as empty when loading.
+- **Reload after changing how documents are read.** Loading skips any file whose contents
+  were loaded before, so changes to extraction or chunking only apply to existing files
+  after you delete them (`DELETE /api/documents/{id}`) and load them again.
 - `RagConfig.StorePath` isn't used anymore; vectors are stored in Qdrant.
