@@ -21,4 +21,10 @@
     <PackageReference Include="Scalar.AspNetCore" Version="3.4.0" />
   </ItemGroup>
 
+  <!-- The evaluation script and its question files are dev tools, not app content. -->
+  <ItemGroup>
+    <Content Remove="eval/**" />
+    <None Remove="eval/**" />
+  </ItemGroup>
+
 </Project>

@@ -15,3 +15,8 @@ appsettings.json
 
 # Local documents to load (personal files; not part of the code)
 Document/
+
+# Evaluation questions and results (they quote the private documents).
+# Copy eval/questions.example.json to eval/questions.json to write your own.
+eval/questions.json
+eval/results/

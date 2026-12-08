@@ -1,0 +1,17 @@
+[
+  {
+    "question": "What year was the company founded?",
+    "expect": "answer",
+    "must_contain": ["1998"],
+    "must_cite": "company-history.pdf"
+  },
+  {
+    "question": "Which two products does the company sell?",
+    "expect": "answer",
+    "must_contain": ["widgets", ["gadgets", "gizmos"]]
+  },
+  {
+    "question": "What is the capital of Australia?",
+    "expect": "no_answer"
+  }
+]

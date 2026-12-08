@@ -222,8 +222,33 @@ Infrastructure/
   Persistence/       EF Core DbContext
   Service/           Ollama, Qdrant, document loading, text splitting, model warm-up
 Migrations/          EF Core migrations
+eval/                Answer-quality evaluation script (see below)
 Program.cs           Service registration and request pipeline
 ```
+
+## Evaluating answers
+
+`eval/run_eval.py` asks a fixed list of questions through `/api/ask` and checks each
+response, so you can tell whether a change (prompt, model, chunk size, `MinScore`, `TopK`)
+made answers better or broke one that used to work.
+
+```bash
+cp eval/questions.example.json eval/questions.json   # then write questions about your documents
+python3 eval/run_eval.py                              # app running, documents loaded
+python3 eval/run_eval.py --url http://localhost:5199  # different port
+```
+
+Each question has an `expect` of `answer` or `no_answer`:
+
+- **`answer`** passes when the response is `200`, the answer cites at least one source,
+  every entry in `must_contain` appears in it (case-insensitive; an entry that is a list
+  passes if any one option appears) and, if `must_cite` is set, a cited source's document
+  name contains that text.
+- **`no_answer`** passes when the response is `404`.
+
+It prints a pass/fail line per question, saves the full answers and sources to
+`eval/results/`, and exits with `1` if anything failed. `eval/questions.json` and
+`eval/results/` are gitignored because they quote your documents.
 
 ## Notes
 
